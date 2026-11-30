@@ -3,6 +3,10 @@ import cors from "cors";
 import multer from "multer";
 import "dotenv/config"
 import connectDB from "./config/db.js";
+import authRouter from "./routes/authRouter.js";
+import employeeRouter from "./routes/employeeRoutes.js";
+import profileRouter from "./routes/profileRoutes.js";
+import attendanceRouter from "./routes/attendanceRoutes.js";
 
 const app = express()
 const PORT = process.env.PORT || 4000;
@@ -14,6 +18,10 @@ app.use(multer().none())
 
 //Route
 app.get("/",(req,res)=> res.send("Server is running"))
+app.use("/api/auth", authRouter)
+app.use("/api/employee", employeeRouter)
+app.use("/api/profile", profileRouter)
+app.use("/api/attendance", attendanceRouter)
 
 await connectDB()
 app.listen(PORT, ()=> console.log(`Server running on port ${PORT}`))
