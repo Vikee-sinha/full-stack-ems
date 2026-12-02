@@ -1,5 +1,6 @@
 import Employee from "../models/Employee.js";
 import LeaveApplication from "../models/LeaveApplication.js";
+import {inngest} from "../inngest/index.js";
 
 // GET /api/leave
 export const getLeaves = async (req, res) => {
@@ -64,6 +65,12 @@ export const applyLeave = async (req, res) => {
             startDate: leaveStart,
             endDate: leaveEnd,
             reason,
+            status: "PENDING",
+        });
+
+        await inngest.send({
+            name: "leave/pending",
+            data: {leaveApplicationId: leaveApplication._id.toString()},
         });
 
         return res.status(201).json({success: true, data: leaveApplication});

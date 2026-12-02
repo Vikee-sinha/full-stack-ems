@@ -30,21 +30,29 @@ export const clockInOut = async(req, res)=>{
                 checkIn:now,
                 status: isLate? "LATE": "PRESENT"
             })
-            return res.json({success:true, type:"CHECK_IN", data: attendence});
+
+            await inngest.send({
+                name: "employee/check-in",
+                data: {
+                    employeeId: employee._id,
+                    attendanceId: attendance._id,
+                },
+            });
+
+            return res.json({success:true, type:"CHECK_IN", data: attendance});
         }else if(!existing.checkOut){
             const checkInTime = new Date(existing.checkIn).getTime()
             const diffMs = now.getTime()- checkInTime;
             const diffHours = diffMs/(1000*60*60)
 
-            existing.checkOur = now;
+            existing.checkOut = now;
 
             //Computer working hours and day type 
             const workingHours = parseFloat(diffHours.toFixed(2))
-            let dayType = "half day";
+            let dayType = "Short Day";
             if(workingHours >= 8) dayType= "Full Day";
-            else if(workingHours >= 6) dayType= "Three Quater Day";
+            else if(workingHours >= 6) dayType= "Three Quarter Day";
             else if(workingHours >= 4) dayType= "Half Day";
-            else dayType = "Short Day";
 
             existing.workingHours = workingHours;
             existing.dayType = dayType;
