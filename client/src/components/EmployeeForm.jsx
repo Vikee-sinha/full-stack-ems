@@ -29,14 +29,28 @@ const EmployeeForm = ({ initialData, onSuccess, onCancel }) => {
     temporaryPassword: '',
     systemRole: initialData?.user?.role ?? initialData?.userId?.role ?? 'EMPLOYEE',
   }))
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
 
   const updateField = (field, value) => {
     setFormData((current) => ({ ...current, [field]: value }))
   }
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault()
-    onSuccess(formData)
+    setError('')
+    setLoading(true)
+    try {
+      await onSuccess(formData)
+    } catch (submitError) {
+      setError(
+        submitError.response?.data?.error ||
+        submitError.message ||
+        'Could not save employee. Please try again.',
+      )
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -62,7 +76,7 @@ const EmployeeForm = ({ initialData, onSuccess, onCancel }) => {
             </label>
             <label className='space-y-1.5 text-sm font-medium text-slate-700'>
               Phone number
-              <Input type='tel' value={formData.phone} onChange={(e) => updateField('phone', e.target.value)} />
+              <Input type='tel' value={formData.phone} onChange={(e) => updateField('phone', e.target.value)} required />
             </label>
             <label className='space-y-1.5 text-sm font-medium text-slate-700 sm:col-span-2'>
               Bio
@@ -110,7 +124,7 @@ const EmployeeForm = ({ initialData, onSuccess, onCancel }) => {
             </label>
             <label className='space-y-1.5 text-sm font-medium text-slate-700'>
               Joining date
-              <Input type='date' value={formData.joinDate} onChange={(e) => updateField('joinDate', e.target.value)} />
+              <Input type='date' value={formData.joinDate} onChange={(e) => updateField('joinDate', e.target.value)} required />
             </label>
             <label className='space-y-1.5 text-sm font-medium text-slate-700'>
               Basic salary
@@ -155,9 +169,14 @@ const EmployeeForm = ({ initialData, onSuccess, onCancel }) => {
         </section>
       </div>
 
-      <div className='flex flex-col-reverse gap-3 border-t border-slate-100 bg-slate-50/80 px-5 py-4 sm:flex-row sm:justify-end sm:px-7'>
-        <Button type='button' variant='outline' onClick={onCancel} className='w-full sm:w-auto'>Cancel</Button>
-        <Button type='submit' className='w-full sm:w-auto'>{isEditModel ? 'Save changes' : 'Create employee'}</Button>
+      <div className='border-t border-slate-100 bg-slate-50/80 px-5 py-4 sm:px-7'>
+        {error && <p className='mb-3 text-sm text-rose-600' role='alert'>{error}</p>}
+        <div className='flex flex-col-reverse gap-3 sm:flex-row sm:justify-end'>
+          <Button type='button' variant='outline' onClick={onCancel} disabled={loading} className='w-full sm:w-auto'>Cancel</Button>
+          <Button type='submit' disabled={loading} className='w-full sm:w-auto'>
+            {loading ? 'Saving...' : isEditModel ? 'Save changes' : 'Create employee'}
+          </Button>
+        </div>
       </div>
     </form>
   )

@@ -4,7 +4,7 @@ import { getprofile, updateProfile } from "../controller/profileController.js";
 
 const profileRouter = Router();
 
-profileRouter.get("/", protect,getprofile)
-profileRouter.post("/",protect,updateProfile)
+profileRouter.get("/", protect, getprofile)
+profileRouter.put("/",protect,updateProfile)
 
 export default profileRouter;

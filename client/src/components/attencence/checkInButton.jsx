@@ -1,5 +1,7 @@
 import React, { useState } from 'react'
 import { CheckCircle2Icon, Clock3Icon, LoaderCircleIcon, LogInIcon, LogOutIcon } from 'lucide-react'
+import api from '../../api/axios'
+import toast from 'react-hot-toast'
 
 const CheckInButton = ({ todayRecord, onAction }) => {
   const [loading, setLoading] = useState(false)
@@ -11,12 +13,23 @@ const CheckInButton = ({ todayRecord, onAction }) => {
     ? new Date(todayRecord.checkIn).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
     : null
 
-  const handleAttendance = () => {
+  const handleAttendance = async () => {
     setLoading(true)
-    setTimeout(() => {
+    try {
+      const { data } = await api.post('/attendance', {
+        action: isCheckedIn ? 'CHECK_OUT' : 'CHECK_IN',
+      })
+      if (data.type === 'CHECK_IN' && data.autoCheckoutScheduled === false) {
+        toast.success('Check-in saved. Auto-checkout scheduling will retry automatically.')
+      } else {
+        toast.success(data.type === 'CHECK_IN' ? 'You are checked in' : 'You are checked out')
+      }
+      await onAction()
+    } catch (error) {
+      toast.error(error.response?.data?.error || error.message || 'Attendance update failed')
+    } finally {
       setLoading(false)
-      onAction()
-    }, 1000)
+    }
   }
 
   return (

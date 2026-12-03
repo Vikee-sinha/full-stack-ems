@@ -1,14 +1,12 @@
+import { useEffect, useState } from 'react'
 import { ArrowLeftIcon, PrinterIcon } from 'lucide-react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { dummyEmployeeData, dummyPayslipData } from '../assets/assets'
+import { useNavigate, useParams } from 'react-router-dom'
+import api from '../api/axios'
 
 function getEmployee(payslip) {
-  const relatedEmployee = Array.isArray(payslip.employee) ? payslip.employee[0] : payslip.employee
-  if (relatedEmployee && typeof relatedEmployee === 'object') return relatedEmployee
-
-  return dummyEmployeeData.find((employee) =>
-    (employee.id || employee._id) === payslip.employeeId,
-  )
+  return payslip.employeeId && typeof payslip.employeeId === 'object'
+    ? payslip.employeeId
+    : null
 }
 
 function formatCurrency(value) {
@@ -21,16 +19,34 @@ function formatCurrency(value) {
 
 function PrintPayslips() {
   const { id } = useParams()
-  const { state } = useLocation()
   const navigate = useNavigate()
-  const payslip = state?.payslip || dummyPayslipData.find((item) =>
-    (item.id || item._id) === id,
-  )
+  const [payslip, setPayslip] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
-  if (!payslip) {
+  useEffect(() => {
+    let active = true
+    api.get(`/payslips/${id}`)
+      .then(({ data }) => {
+        if (active) setPayslip(data)
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.response?.data?.error || requestError.message || 'Failed to load payslip')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => { active = false }
+  }, [id])
+
+  if (loading) {
+    return <main className="mx-auto max-w-3xl p-6 text-slate-500">Loading payslip...</main>
+  }
+
+  if (error || !payslip) {
     return (
       <main className="mx-auto max-w-3xl p-6">
-        <p className="text-slate-600">Payslip not found.</p>
+        <p className="text-slate-600">{error || 'Payslip not found.'}</p>
         <button type="button" onClick={() => navigate(-1)} className="mt-4 text-sm font-medium text-indigo-600 hover:text-indigo-700">
           Back to payslips
         </button>
@@ -39,8 +55,7 @@ function PrintPayslips() {
   }
 
   const employee = getEmployee(payslip)
-  const netSalary = Number(payslip.netSalary)
-    || Number(payslip.basicSalary || 0) + Number(payslip.allowances || 0) - Number(payslip.deductions || 0)
+  const netSalary = payslip.netSalary ?? Number(payslip.basicSalary || 0) + Number(payslip.allowances || 0) - Number(payslip.deductions || 0)
   const period = new Date(Date.UTC(Number(payslip.year), Number(payslip.month) - 1, 1))
     .toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   CheckIcon,
   ClipboardListIcon,
@@ -8,8 +8,9 @@ import {
   UmbrellaIcon,
   XIcon,
 } from 'lucide-react'
-import { dummyEmployeeData, dummyLeaveData, dummyProfileData } from '../assets/assets'
-import { getCurrentUser } from '../auth'
+import { useAuth } from '../context/Authcontext.jsx'
+import api from '../api/axios'
+import toast from 'react-hot-toast'
 
 const LEAVE_TYPES = [
   { value: 'SICK', label: 'Sick Leave', icon: ThermometerIcon },
@@ -26,12 +27,9 @@ const STATUS_STYLES = {
 }
 
 function getEmployeeForLeave(leave) {
-  const relatedEmployee = Array.isArray(leave.employee) ? leave.employee[0] : leave.employee
-  if (relatedEmployee) return relatedEmployee
-
-  return dummyEmployeeData.find((employee) =>
-    (employee.id || employee._id) === leave.employeeId,
-  )
+  return leave.employeeId && typeof leave.employeeId === 'object'
+    ? leave.employeeId
+    : null
 }
 
 function formatDate(value) {
@@ -50,42 +48,54 @@ function StatusBadge({ status }) {
   )
 }
 
-
-  // const isAdmin = true // instead of currentUser?.role === 'ADMIN'
-
 function Leaves() {
-  const currentUser = getCurrentUser()
+  const { user: currentUser } = useAuth()
   const isAdmin = currentUser?.role === 'ADMIN'
-  const normalizedEmail = currentUser?.email?.trim().toLowerCase()
-  const currentEmployee = dummyEmployeeData.find((employee) =>
-    employee.id === currentUser?.employeeId
-      || employee._id === currentUser?.employeeId
-      || [employee.email, employee.user?.email, employee.userId?.email]
-        .some((email) => email?.toLowerCase() === normalizedEmail),
-  ) || dummyEmployeeData.find((employee) =>
-    employee.firstName?.toLowerCase() === currentUser?.firstName?.toLowerCase()
-      && employee.lastName?.toLowerCase() === currentUser?.lastName?.toLowerCase(),
-  ) || dummyEmployeeData.find((employee) =>
-    (employee.id || employee._id) === dummyProfileData._id,
-  )
-  const employeeId = currentEmployee?.id || currentEmployee?._id || currentUser?.employeeId
-  const [leaves, setLeaves] = useState(dummyLeaveData)
+  const [leaves, setLeaves] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [showApplyForm, setShowApplyForm] = useState(false)
   const [formData, setFormData] = useState(EMPTY_FORM)
+  const [requestId, setRequestId] = useState('')
   const [formError, setFormError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [updatingLeaveId, setUpdatingLeaveId] = useState(null)
 
-  const employeeLeaves = leaves.filter((leave) => {
-    const employee = getEmployeeForLeave(leave)
-    return employeeId && (employee?.id === employeeId || employee?._id === employeeId)
-  })
+  const fetchLeaves = useCallback(async () => {
+    setLoading(true)
+    setLoadError('')
+    try {
+      const { data } = await api.get('/leave')
+      setLeaves(data)
+    } catch (error) {
+      const message = error.response?.data?.error || error.message || 'Failed to load leave requests'
+      setLoadError(message)
+      toast.error(message)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
-  const updateLeaveStatus = (leaveId, status) => {
-    setLeaves((current) => current.map((leave) =>
-      (leave.id || leave._id) === leaveId ? { ...leave, status } : leave,
-    ))
+  useEffect(() => {
+    fetchLeaves()
+  }, [fetchLeaves])
+
+  const updateLeaveStatus = async (leaveId, status) => {
+    setUpdatingLeaveId(leaveId)
+    try {
+      await api.patch(`/leave/${leaveId}`, { status })
+      setLeaves((current) => current.map((leave) =>
+        (leave._id || leave.id) === leaveId ? { ...leave, status } : leave,
+      ))
+      toast.success(`Leave request ${status.toLowerCase()}`)
+    } catch (error) {
+      toast.error(error.response?.data?.error || error.message || 'Failed to update leave request')
+    } finally {
+      setUpdatingLeaveId(null)
+    }
   }
 
-  const handleApply = (event) => {
+  const handleApply = async (event) => {
     event.preventDefault()
     setFormError('')
 
@@ -94,31 +104,29 @@ function Leaves() {
       return
     }
 
-    if (!employeeId) {
-      setFormError('We could not match your account to an employee profile.')
-      return
+    setSubmitting(true)
+    const submissionRequestId = requestId || globalThis.crypto.randomUUID()
+    setRequestId(submissionRequestId)
+    try {
+      const { data } = await api.post('/leave', {
+        ...formData,
+        reason: formData.reason.trim(),
+        requestId: submissionRequestId,
+      })
+      setFormData(EMPTY_FORM)
+      setRequestId('')
+      setShowApplyForm(false)
+      toast.success(
+        data.reminderScheduled === false
+          ? 'Leave request submitted. Reminder scheduling will retry automatically.'
+          : 'Leave request submitted',
+      )
+      await fetchLeaves()
+    } catch (error) {
+      setFormError(error.response?.data?.error || error.message || 'Failed to submit leave request')
+    } finally {
+      setSubmitting(false)
     }
-
-    const leaveId = crypto.randomUUID()
-    const employee = currentEmployee || {
-      id: employeeId,
-      firstName: currentUser?.firstName || '',
-      lastName: currentUser?.lastName || '',
-    }
-
-    setLeaves((current) => [{
-      id: leaveId,
-      _id: leaveId,
-      employeeId,
-      employee,
-      type: formData.type,
-      startDate: `${formData.startDate}T00:00:00.000Z`,
-      endDate: `${formData.endDate}T00:00:00.000Z`,
-      reason: formData.reason.trim(),
-      status: 'PENDING',
-    }, ...current])
-    setFormData(EMPTY_FORM)
-    setShowApplyForm(false)
   }
 
   const renderLeaveRows = (rows, showEmployee) => rows.length === 0 ? (
@@ -164,6 +172,7 @@ function Leaves() {
                   aria-label="Approve leave request"
                   title="Approve"
                   onClick={() => updateLeaveStatus(leaveId, 'APPROVED')}
+                  disabled={updatingLeaveId === leaveId}
                   className="flex size-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 transition-colors hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                 >
                   <CheckIcon className="size-4" />
@@ -173,6 +182,7 @@ function Leaves() {
                   aria-label="Reject leave request"
                   title="Reject"
                   onClick={() => updateLeaveStatus(leaveId, 'REJECTED')}
+                  disabled={updatingLeaveId === leaveId}
                   className="flex size-8 items-center justify-center rounded-lg bg-rose-50 text-rose-700 transition-colors hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                 >
                   <XIcon className="size-4" />
@@ -206,11 +216,22 @@ function Leaves() {
         )}
       </div>
 
-      {isAdmin ? (
+      {loading ? (
+        <section className="rounded-2xl border border-slate-200/80 bg-white px-6 py-14 text-center text-sm text-slate-500 shadow-sm">
+          Loading leave requests...
+        </section>
+      ) : loadError ? (
+        <section className="rounded-2xl border border-rose-200 bg-rose-50 px-6 py-10 text-center shadow-sm" role="alert">
+          <p className="text-sm text-rose-700">{loadError}</p>
+          <button type="button" onClick={fetchLeaves} className="mt-4 rounded-lg border border-rose-200 bg-white px-4 py-2 text-sm font-medium text-rose-700 hover:bg-rose-100">
+            Try again
+          </button>
+        </section>
+      ) : isAdmin ? (
         <>
           <div className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-3">
             {LEAVE_TYPES.map(({ value, label, icon: Icon }) => {
-              const taken = leaves.filter((leave) =>
+              const approved = leaves.filter((leave) =>
                 leave.type === value && leave.status === 'APPROVED',
               ).length
 
@@ -224,7 +245,7 @@ function Leaves() {
                     <div>
                       <p className="text-sm font-medium text-slate-500">{label}</p>
                       <p className="mt-0.5 text-xl font-semibold text-slate-900">
-                        {taken} <span className="text-xs font-normal text-slate-400">taken</span>
+                        {approved} <span className="text-xs font-normal text-slate-400">approved</span>
                       </p>
                     </div>
                   </div>
@@ -279,7 +300,7 @@ function Leaves() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {renderLeaveRows(employeeLeaves, false)}
+                  {renderLeaveRows(leaves, false)}
                 </tbody>
               </table>
             </div>
@@ -320,7 +341,10 @@ function Leaves() {
                   <select
                     required
                     value={formData.type}
-                    onChange={(event) => setFormData((current) => ({ ...current, type: event.target.value }))}
+                    onChange={(event) => {
+                      setRequestId('')
+                      setFormData((current) => ({ ...current, type: event.target.value }))
+                    }}
                     className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   >
                     {LEAVE_TYPES.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
@@ -333,7 +357,10 @@ function Leaves() {
                       type="date"
                       required
                       value={formData.startDate}
-                      onChange={(event) => setFormData((current) => ({ ...current, startDate: event.target.value }))}
+                      onChange={(event) => {
+                        setRequestId('')
+                        setFormData((current) => ({ ...current, startDate: event.target.value }))
+                      }}
                       className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                     />
                   </label>
@@ -344,7 +371,10 @@ function Leaves() {
                       required
                       min={formData.startDate || undefined}
                       value={formData.endDate}
-                      onChange={(event) => setFormData((current) => ({ ...current, endDate: event.target.value }))}
+                      onChange={(event) => {
+                        setRequestId('')
+                        setFormData((current) => ({ ...current, endDate: event.target.value }))
+                      }}
                       className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                     />
                   </label>
@@ -357,7 +387,10 @@ function Leaves() {
                     maxLength={500}
                     rows={4}
                     value={formData.reason}
-                    onChange={(event) => setFormData((current) => ({ ...current, reason: event.target.value }))}
+                    onChange={(event) => {
+                      setRequestId('')
+                      setFormData((current) => ({ ...current, reason: event.target.value }))
+                    }}
                     placeholder="Briefly explain your request"
                     className="mt-1.5 w-full resize-y rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   />
@@ -368,15 +401,17 @@ function Leaves() {
                 <button
                   type="button"
                   onClick={() => setShowApplyForm(false)}
+                  disabled={submitting}
                   className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
+                  disabled={submitting}
                   className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/25"
                 >
-                  Submit request
+                  {submitting ? 'Submitting...' : 'Submit request'}
                 </button>
               </div>
             </form>

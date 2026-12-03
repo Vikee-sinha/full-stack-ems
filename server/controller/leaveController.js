@@ -1,6 +1,6 @@
 import Employee from "../models/Employee.js";
 import LeaveApplication from "../models/LeaveApplication.js";
-import {inngest} from "../inngest/index.js";
+import {queueLeaveReminder} from "../inngest/index.js";
 
 // GET /api/leave
 export const getLeaves = async (req, res) => {
@@ -45,10 +45,12 @@ export const applyLeave = async (req, res) => {
             return res.status(403).json({error: "Your account is deactivated"});
         }
 
-        const {type, startDate, endDate, reason} = req.body;
-        if (!type || !startDate || !endDate || !reason) {
-            return res.status(400).json({error: "All leave fields are required"});
+        const {type, startDate, endDate, reason, requestId} = req.body;
+        if (!type || !startDate || !endDate || typeof reason !== "string" || !reason.trim()
+            || typeof requestId !== "string" || !requestId.trim()) {
+            return res.status(400).json({error: "All leave fields and a request ID are required"});
         }
+        const normalizedRequestId = requestId.trim();
 
         const leaveStart = new Date(startDate);
         const leaveEnd = new Date(endDate);
@@ -59,21 +61,60 @@ export const applyLeave = async (req, res) => {
             return res.status(400).json({error: "End date must be on or after start date"});
         }
 
-        const leaveApplication = await LeaveApplication.create({
+        const matchesRequest = (application) => (
+            application.type === type
+            && application.startDate.getTime() === leaveStart.getTime()
+            && application.endDate.getTime() === leaveEnd.getTime()
+            && application.reason === reason.trim()
+        );
+        let leaveApplication = await LeaveApplication.findOne({
             employeeId: employee._id,
-            type,
-            startDate: leaveStart,
-            endDate: leaveEnd,
-            reason,
-            status: "PENDING",
+            requestId: normalizedRequestId,
         });
+        let created = false;
 
-        await inngest.send({
-            name: "leave/pending",
-            data: {leaveApplicationId: leaveApplication._id.toString()},
-        });
+        if (leaveApplication && !matchesRequest(leaveApplication)) {
+            return res.status(409).json({error: "Request ID was already used for a different leave application"});
+        }
 
-        return res.status(201).json({success: true, data: leaveApplication});
+        if (!leaveApplication) {
+            try {
+                leaveApplication = await LeaveApplication.create({
+                    employeeId: employee._id,
+                    requestId: normalizedRequestId,
+                    type,
+                    startDate: leaveStart,
+                    endDate: leaveEnd,
+                    reason,
+                    status: "PENDING",
+                });
+                created = true;
+            } catch (error) {
+                if (error.code !== 11000) throw error;
+                leaveApplication = await LeaveApplication.findOne({
+                    employeeId: employee._id,
+                    requestId: normalizedRequestId,
+                });
+                if (!leaveApplication) throw error;
+                if (!matchesRequest(leaveApplication)) {
+                    return res.status(409).json({error: "Request ID was already used for a different leave application"});
+                }
+            }
+        }
+
+        let reminderScheduled = leaveApplication.status !== "PENDING"
+            || leaveApplication.reminderEventSent === true;
+        if (leaveApplication.status === "PENDING" && !reminderScheduled) {
+            try {
+                await queueLeaveReminder(leaveApplication._id);
+                leaveApplication.reminderEventSent = true;
+                reminderScheduled = true;
+            } catch (error) {
+                console.error("Failed to queue leave reminder:", error);
+            }
+        }
+
+        return res.status(created ? 201 : 200).json({success: true, data: leaveApplication, reminderScheduled});
     } catch (error) {
         if (error.name === "ValidationError") {
             return res.status(400).json({error: error.message});
