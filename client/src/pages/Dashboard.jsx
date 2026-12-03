@@ -1,37 +1,54 @@
 import { useEffect, useState } from 'react'
 import EmployeeDashboard from '../components/EmployeeDashboard'
-import { dummyEmployeeDashboardData, dummyAdminDashboardData } from '../assets/assets'
 import AdminDashboard from '../components/AdminDashboard'
-import { getCurrentUser } from '../auth'
+import api from '../api/axios'
+import toast from 'react-hot-toast'
+import Loading from '@/components/Loading'
 
 const Dashboard = () => {
+  const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
-  const currentUser = getCurrentUser()
-  const isAdmin = currentUser?.role === 'ADMIN'
-  const data = isAdmin
-    ? dummyAdminDashboardData
-    : {
-        ...dummyEmployeeDashboardData,
-        employee: {
-          ...dummyEmployeeDashboardData.employee,
-          firstName: currentUser?.firstName || dummyEmployeeDashboardData.employee.firstName,
-          lastName: currentUser?.lastName || dummyEmployeeDashboardData.employee.lastName,
-          position: currentUser?.position || dummyEmployeeDashboardData.employee.position,
-        },
-      }
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    const timeoutId = setTimeout(() => setLoading(false), 1000)
-    return () => clearTimeout(timeoutId)
+    api.get('/dashboard')
+      .then((res) => setData(res.data))
+      .catch((err) => {
+        const message =
+          err.response?.data?.error ||
+          err.message ||
+          'Unable to load dashboard data.'
+        setError(message)
+        toast.error(message)
+      })
+      .finally(() => setLoading(false))
   }, [])
 
-  if (loading) return <p>Loading...</p>
+  if (loading) {
+    return <Loading/>
+  }
 
-  if (isAdmin) {
+  if (error || !data) {
+    return (
+      <p role="alert" className="text-sm text-rose-600">
+        {error || 'Dashboard data is not available.'}
+      </p>
+    )
+  }
+
+  if (data.role === 'ADMIN') {
     return <AdminDashboard data={data} />
   }
 
-  return <EmployeeDashboard data={data} />
+  if (data.role === 'EMPLOYEE') {
+    return <EmployeeDashboard data={data} />
+  }
+
+  return (
+    <p role="alert" className="text-sm text-rose-600">
+      The server returned invalid dashboard data.
+    </p>
+  )
 }
 
 export default Dashboard

@@ -98,7 +98,7 @@ export const getPaySlip = async (req, res) => {
         }
 
         const paySlip = await PaySlip.findById(id)
-            .populate("employeeId", "firstName lastName email department userId isDeleted");
+            .populate("employeeId", "firstName lastName email department position userId isDeleted");
         if (!paySlip) {
             return res.status(404).json({error: "Payslip not found"});
         }

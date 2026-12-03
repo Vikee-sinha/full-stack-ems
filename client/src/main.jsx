@@ -3,9 +3,12 @@ import './index.css'
 import './assets/index.css'
 import App from './App.jsx'
 import { BrowserRouter } from 'react-router-dom'
+import {AuthProvider} from './context/Authcontext.jsx'
 
 createRoot(document.getElementById('root')).render(
   <BrowserRouter>
-    <App />
+    <AuthProvider>
+      <App />
+    </AuthProvider>
   </BrowserRouter>,
 )

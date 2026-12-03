@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { dummyEmployeeData, DEPARTMENTS } from '../assets/assets'
+import { useCallback, useEffect, useState } from 'react'
+import { DEPARTMENTS } from '../assets/assets'
 import EmployeeCard from '../components/EmployeeCard'
 import { Plus, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -12,24 +12,35 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import EmployeeForm from '@/components/EmployeeForm'
+import api from '../api/axios'
+import toast from 'react-hot-toast'
 
 const Employees = () => {
-  const [employees, setEmployees] = useState(dummyEmployeeData)
+  const [employees, setEmployees] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [search , setSearch] = useState('')
   const [selectedDept, setSelectedDept] = useState('all')
   const [editEmployee, setEditEmployee] = useState(null)
   const [showCreateModel, setShowCreateModel] = useState(false)
 
-  const fetchEmployees = () => {
-    setEmployees(dummyEmployeeData)
-    setLoading(false)
-  }
+  const fetchEmployees = useCallback(async () => {
+    try {
+      const { data } = await api.get('/employee')
+      setEmployees(data)
+      setLoadError('')
+    } catch (err) {
+      const message = err.response?.data?.error || err.message || 'Failed to load employees'
+      setLoadError(message)
+      toast.error(message)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
-    const timeoutId = setTimeout(() => setLoading(false), 1000)
-    return () => clearTimeout(timeoutId)
-  }, [selectedDept])
+    fetchEmployees()
+  }, [fetchEmployees])
 
   const openEditEmployee = (employee) => {
     setEditEmployee(employee)
@@ -37,6 +48,31 @@ const Employees = () => {
 
   const closeEditEmployee = () => {
     setEditEmployee(null)
+  }
+
+  const saveEmployee = async (formData, employee = null) => {
+    const payload = {
+      ...formData,
+      email: formData.email,
+      workEmail: formData.workEmail,
+      password: formData.temporaryPassword,
+      role: formData.systemRole,
+    }
+    if (employee) {
+      await api.put(`/employee/${employee.id || employee._id}`, payload)
+      toast.success('Employee updated')
+      closeEditEmployee()
+    } else {
+      await api.post('/employee', payload)
+      toast.success('Employee created')
+      setShowCreateModel(false)
+    }
+    await fetchEmployees()
+  }
+
+  const retryFetchEmployees = () => {
+    setLoading(true)
+    fetchEmployees()
   }
 
   const filtered = employees.filter((emp)=> `${emp.firstName} ${emp.lastName}`.toLowerCase().includes(search.toLowerCase()) && (selectedDept === 'all' || emp.department === selectedDept))
@@ -84,6 +120,13 @@ const Employees = () => {
         <div className="flex justify-center items-center py-12">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
         </div>
+      ) : loadError ? (
+        <div className="py-12 text-center" role="alert">
+          <p className="text-sm text-rose-600">{loadError}</p>
+          <Button type="button" variant="outline" className="mt-4" onClick={retryFetchEmployees}>
+            Try again
+          </Button>
+        </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6">
           {filtered.length === 0? (
@@ -111,14 +154,7 @@ const Employees = () => {
               </button>
             </div>
             <EmployeeForm
-              onSuccess={(employeeData) => {
-                const id = crypto.randomUUID()
-                setEmployees((current) => [
-                  { ...employeeData, id, _id: id, image: null, isDeleted: false },
-                  ...current,
-                ])
-                setShowCreateModel(false)
-              }}
+              onSuccess={(employeeData) => saveEmployee(employeeData)}
               onCancel={() => setShowCreateModel(false)}
             />
           </div>
@@ -146,16 +182,7 @@ const Employees = () => {
 
             <EmployeeForm
               initialData={editEmployee}
-              onSuccess={(employeeData) => {
-                setEmployees((current) =>
-                  current.map((employee) =>
-                    employee.id === editEmployee.id
-                      ? { ...employee, ...employeeData }
-                      : employee,
-                  ),
-                )
-                closeEditEmployee()
-              }}
+              onSuccess={(employeeData) => saveEmployee(employeeData, editEmployee)}
               onCancel={closeEditEmployee}
             />
           </div>

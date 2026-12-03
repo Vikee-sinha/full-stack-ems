@@ -1,25 +1,38 @@
 import { useEffect, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
-import { dummyProfileData } from '../assets/assets'
-import { getCurrentUser } from '../auth'
-import { CalendarIcon, ChevronRightIcon, DollarSignIcon, FileTextIcon, LayoutGridIcon, LogOutIcon, MenuIcon, SettingsIcon, UserIcon , XIcon } from 'lucide-react'
+import { Link, useLocation , useNavigate} from 'react-router-dom'
+import { CalendarIcon, ChevronRightIcon, DollarSignIcon, FileTextIcon, LayoutGridIcon, Loader2, LogOutIcon, MenuIcon, SettingsIcon, UserIcon , XIcon } from 'lucide-react'
+import { useAuth } from '../context/Authcontext.jsx'
+import api from '../api/axios'
+import { clearCurrentUser } from '../auth'
 
 const Sidebar = () => {
     const { pathname } = useLocation()
     const [userName, setUserName] = useState('')
     const [mobileOpen, setMobileOpen] = useState(false)
-    const currentUser = getCurrentUser()
+    const {user, loading , logout} = useAuth()
 
     useEffect(()=>{
-        setUserName(dummyProfileData.firstName + " "+dummyProfileData.lastName)
-    },[])
+        if (user?.firstName) {
+            setUserName([user.firstName, user.lastName].filter(Boolean).join(' '))
+            return
+        }
+        api.get("/profile")
+            .then(({ data }) => {
+                if (data.firstName) {
+                    setUserName([data.firstName, data.lastName].filter(Boolean).join(' '))
+                }
+            })
+            .catch((error) => {
+                console.error('Failed to load profile:', error)
+            })
+    },[user?.firstName, user?.lastName])
 
     //close mobile sidebar on route change
     useEffect(()=>{
         setMobileOpen(false)
     },[pathname])
 
-    const role = currentUser?.role || "EMPLOYEE";
+    const role = user?.role || "EMPLOYEE";
     const navItems = [
         {name: "Dashboard", href: "/dashboard", icon: LayoutGridIcon},
         role === "ADMIN" ? 
@@ -29,9 +42,11 @@ const Sidebar = () => {
         {name: "Payslips", href:"/payslips", icon: DollarSignIcon},
         {name: "Settings", href:"/settings", icon: SettingsIcon}, 
     ]
-
-    const handleLogout = ()=>{
-        window.location.href ="/login"
+    const navigate = useNavigate()
+    const handleLogout = () => {
+        logout()
+        clearCurrentUser()
+        navigate('/login', { replace: true })
     }
 
     const sidebarContent =(
@@ -78,7 +93,13 @@ const Sidebar = () => {
 
         {/* Navigation List  */}
         <div className='flex-1 px-3 space-y-0.5 overflow-y-auto'>
-            {navItems.map((item) => {
+            {loading ?(
+                <div className='flex items-center justify-center gap-2 py-3'>
+                    <Loader2 className='animate-spin w-4 h-4'/>
+                    <span className='ml-2 text-slate-400 text-[13px]'>Loading...</span>
+                </div>
+            ):(
+                navItems.map((item) => {
                 const isActive = pathname.startsWith(item.href)
                 return(
                     <Link key={item.href} to={item.href} className={`group relative flex items-center gap-3 rounded-md px-3 py-2.5 text-[13px] font-medium transition-all duration-150 relative ${isActive ? "bg-indigo-500/12 text-indigo-300" : "text-slate-300 hover:text-white hover:bg-white/4"}`}>
@@ -87,14 +108,14 @@ const Sidebar = () => {
                     <span className='flex-1'>{item.name}</span>
                     {isActive && <ChevronRightIcon className='w-3.5 h-3.5 text-indigo-500/50'/>}
                     </Link>
-                )
-            })}
-
+                )}
+            )
+            )}
         </div>
 
         {/* Logout */}
         <div className='p-3 border-t border-white/6'>
-            <button onClick={handleLogout} className='flex item-center gap-3 w-full px-3 w-full px-3 py-2.5 rounded-md text-[13px] font-medium text-slate-400 hover:text-rose-400 hoveer:bg-rose-500/8 transition-all duration-150'>
+            <button onClick={handleLogout} className='flex items-center gap-3 w-full px-3 py-2.5 rounded-md text-[13px] font-medium text-slate-400 hover:text-rose-400 hover:bg-rose-500/8 transition-all duration-150'>
                 <LogOutIcon className='w-[17px] h-[17px]'/>
                 <span>Log out</span>
 

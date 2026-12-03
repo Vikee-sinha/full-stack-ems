@@ -6,6 +6,12 @@ const leaveApplicationSchema = new mongoose.Schema({
         ref: "Employee",
         required: true,
     },
+    requestId: {
+        type: String,
+        trim: true,
+        maxlength: 128,
+        select: false,
+    },
     type: {
         type: String,
         enum: ["SICK", "CASUAL", "ANNUAL"],
@@ -37,9 +43,17 @@ const leaveApplicationSchema = new mongoose.Schema({
         enum: ["PENDING", "APPROVED", "REJECTED"],
         default: "PENDING",
     },
+    reminderEventSent: {
+        type: Boolean,
+        default: false,
+    },
 }, { timestamps: true });
 
 leaveApplicationSchema.index({ employeeId: 1, createdAt: -1 });
+leaveApplicationSchema.index(
+    { employeeId: 1, requestId: 1 },
+    { unique: true, partialFilterExpression: { requestId: { $type: "string" } } },
+);
 
 const LeaveApplication =
     mongoose.models.LeaveApplication ||

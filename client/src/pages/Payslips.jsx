@@ -1,26 +1,24 @@
 
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { DownloadIcon, PlusIcon, XIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
-import { dummyEmployeeData, dummyPayslipData, dummyProfileData } from '../assets/assets'
-import { getCurrentUser } from '../auth'
+import api from '../api/axios'
+import toast from 'react-hot-toast'
+import { useAuth } from '../context/Authcontext.jsx'
 
 const EMPTY_GENERATION_FORM = {
-  employeeId: dummyEmployeeData[0]?.id || '',
+  employeeId: '',
   month: String(new Date().getMonth() + 1),
   year: String(new Date().getFullYear()),
-  basicSalary: String(dummyEmployeeData[0]?.basicSalary || 0),
-  allowances: String(dummyEmployeeData[0]?.allowances || 0),
-  deductions: String(dummyEmployeeData[0]?.deductions || 0),
+  basicSalary: '',
+  allowances: '',
+  deductions: '',
 }
 
 function getPayslipEmployee(payslip) {
-  const relatedEmployee = Array.isArray(payslip.employee) ? payslip.employee[0] : payslip.employee
-  if (relatedEmployee && typeof relatedEmployee === 'object') return relatedEmployee
-
-  return dummyEmployeeData.find((employee) =>
-    (employee.id || employee._id) === payslip.employeeId,
-  )
+  return payslip.employeeId && typeof payslip.employeeId === 'object'
+    ? payslip.employeeId
+    : null
 }
 
 function formatPeriod(month, year) {
@@ -37,36 +35,48 @@ function formatCurrency(value) {
   }).format(Number(value) || 0)
 }
 
-//  const isAdmin = true // instead of currentUser?.role === 'ADMIN'
-
 function Payslips() {
-  const currentUser = getCurrentUser()
+  const { user: currentUser } = useAuth()
   const isAdmin = currentUser?.role === 'ADMIN'
   const navigate = useNavigate()
-  const [payslips, setPayslips] = useState(dummyPayslipData)
+  const [payslips, setPayslips] = useState([])
+  const [employees, setEmployees] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [showGenerateForm, setShowGenerateForm] = useState(false)
   const [generationForm, setGenerationForm] = useState(EMPTY_GENERATION_FORM)
   const [formError, setFormError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
-  const currentEmployee = dummyEmployeeData.find((employee) =>
-    employee.id === currentUser?.employeeId
-      || employee._id === currentUser?.employeeId
-      || [employee.email, employee.user?.email, employee.userId?.email]
-        .some((email) => email?.toLowerCase() === currentUser?.email?.trim().toLowerCase()),
-  ) || dummyEmployeeData.find((employee) =>
-    employee.firstName?.toLowerCase() === currentUser?.firstName?.toLowerCase()
-      && employee.lastName?.toLowerCase() === currentUser?.lastName?.toLowerCase(),
-  ) || dummyEmployeeData.find((employee) =>
-    (employee.id || employee._id) === dummyProfileData._id,
-  )
-  const currentEmployeeId = currentEmployee?.id || currentEmployee?._id || currentUser?.employeeId
-  const visiblePayslips = isAdmin
-    ? payslips
-    : payslips.filter((payslip) => payslip.employeeId === currentEmployeeId)
+  const fetchData = useCallback(async () => {
+    setLoading(true)
+    setLoadError('')
+    try {
+      const { data: payslipData } = await api.get('/payslips')
+      setPayslips(payslipData)
+      if (isAdmin) {
+        const { data: employeeData } = await api.get('/employee')
+        setEmployees(employeeData.filter((employee) => !employee.isDeleted))
+      }
+    } catch (error) {
+      const message = error.response?.data?.error || error.message || 'Failed to load payslips'
+      setLoadError(message)
+      toast.error(message)
+    } finally {
+      setLoading(false)
+    }
+  }, [isAdmin])
+
+  useEffect(() => {
+    fetchData()
+  }, [fetchData])
+
+  const visiblePayslips = payslips
 
   const openGenerateForm = () => {
-    const employee = dummyEmployeeData[0]
+    const employee = employees[0]
     setGenerationForm({
+      ...EMPTY_GENERATION_FORM,
       employeeId: employee?.id || employee?._id || '',
       month: String(new Date().getMonth() + 1),
       year: String(new Date().getFullYear()),
@@ -79,7 +89,7 @@ function Payslips() {
   }
 
   const updateEmployee = (employeeId) => {
-    const employee = dummyEmployeeData.find((item) =>
+    const employee = employees.find((item) =>
       (item.id || item._id) === employeeId,
     )
     setGenerationForm((current) => ({
@@ -91,11 +101,11 @@ function Payslips() {
     }))
   }
 
-  const handleGenerate = (event) => {
+  const handleGenerate = async (event) => {
     event.preventDefault()
     setFormError('')
 
-    const employee = dummyEmployeeData.find((item) =>
+    const employee = employees.find((item) =>
       (item.id || item._id) === generationForm.employeeId,
     )
     const month = Number(generationForm.month)
@@ -107,7 +117,7 @@ function Payslips() {
     }
 
     if (payslips.some((payslip) =>
-      payslip.employeeId === generationForm.employeeId
+      (typeof payslip.employeeId === 'object' ? payslip.employeeId?._id : payslip.employeeId) === generationForm.employeeId
         && Number(payslip.month) === month
         && Number(payslip.year) === year,
     )) {
@@ -115,24 +125,25 @@ function Payslips() {
       return
     }
 
-    const basicSalary = Number(generationForm.basicSalary) || 0
-    const allowances = Number(generationForm.allowances) || 0
-    const deductions = Number(generationForm.deductions) || 0
-    const id = crypto.randomUUID()
+    if (Number(generationForm.deductions) > Number(generationForm.basicSalary) + Number(generationForm.allowances)) {
+      setFormError('Deductions cannot exceed basic salary plus allowances.')
+      return
+    }
 
-    setPayslips((current) => [{
-      id,
-      _id: id,
-      employeeId: generationForm.employeeId,
-      employee,
-      month,
-      year,
-      basicSalary,
-      allowances,
-      deductions,
-      netSalary: basicSalary + allowances - deductions,
-    }, ...current])
-    setShowGenerateForm(false)
+    setSubmitting(true)
+    try {
+      await api.post('/payslips', {
+        ...generationForm,
+        employeeId: employee.id || employee._id,
+      })
+      setShowGenerateForm(false)
+      toast.success('Payslip generated')
+      await fetchData()
+    } catch (error) {
+      setFormError(error.response?.data?.error || error.message || 'Failed to generate payslip')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const openPayslip = (payslip) => {
@@ -153,6 +164,7 @@ function Payslips() {
           <button
             type="button"
             onClick={openGenerateForm}
+            disabled={employees.length === 0}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-indigo-500/20 transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/25"
           >
             <PlusIcon className="size-4" />
@@ -174,7 +186,13 @@ function Payslips() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {visiblePayslips.length === 0 ? (
+              {loading ? (
+                <tr><td colSpan={isAdmin ? 5 : 4} className="px-6 py-14 text-center text-slate-400">Loading payslips...</td></tr>
+              ) : loadError ? (
+                <tr><td colSpan={isAdmin ? 5 : 4} className="px-6 py-14 text-center text-rose-600">
+                  {loadError}<button type="button" onClick={fetchData} className="ml-3 underline">Try again</button>
+                </td></tr>
+              ) : visiblePayslips.length === 0 ? (
                 <tr>
                   <td colSpan={isAdmin ? 5 : 4} className="px-6 py-14 text-center text-slate-400">
                     No payslips available.
@@ -254,7 +272,8 @@ function Payslips() {
                     onChange={(event) => updateEmployee(event.target.value)}
                     className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   >
-                    {dummyEmployeeData.map((employee) => (
+                    {employees.length === 0 && <option value="">No active employees available</option>}
+                    {employees.map((employee) => (
                       <option key={employee.id || employee._id} value={employee.id || employee._id}>
                         {employee.firstName} {employee.lastName}
                       </option>
@@ -320,15 +339,17 @@ function Payslips() {
                 <button
                   type="button"
                   onClick={() => setShowGenerateForm(false)}
+                  disabled={submitting}
                   className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
+                  disabled={submitting || employees.length === 0}
                   className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/25"
                 >
-                  Generate Payslip
+                  {submitting ? 'Generating...' : 'Generate Payslip'}
                 </button>
               </div>
             </form>

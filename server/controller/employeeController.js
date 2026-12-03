@@ -2,124 +2,131 @@ import Employee from "../models/Employee.js";
 import bcrypt from "bcrypt";
 import User from "../models/User.js";
 
-//Get employees
-//GET /api/employees
-export const getEmployees = async (req, res)=>{
-    try{
-        const {department} = req.query;
-        const where= {}
-        if(department)where.department = department
+export const getEmployees = async (req, res) => {
+    try {
+        const where = {};
+        if (req.query.department) where.department = req.query.department;
 
-        const employees = (await Employee.find(where)).toShorted({createdAt: -1}).populate("userId","email role").lean();
-        const result = employees.map((emp)=>({
-            ...emp,
-            id: emp._id.toString,
-            user: emp.userId ? {email: emp.userId.email, role: emp.userId.role}: null
-        }))
-        return res.json(result)
-    }catch(error){
-        return res.status(500).json({error: "Failed to detch employees"})
-
+        const employees = await Employee.find(where)
+            .sort({ createdAt: -1 })
+            .populate("userId", "email role")
+            .lean();
+        return res.json(employees.map((employee) => ({
+            ...employee,
+            id: employee._id.toString(),
+            user: employee.userId
+                ? { email: employee.userId.email, role: employee.userId.role }
+                : null,
+        })));
+    } catch (error) {
+        console.error("get employees error:", error);
+        return res.status(500).json({ error: "Failed to fetch employees" });
     }
-}
+};
 
-//create employee
-//POST /api/employee
-export const createEmployees= async (req,res)=>{
-    try{
-        const{ firstName, lastName, email, phone, position, department, basicSalary, allowances,deductions, joinDate, password, role, bio} = req.body;
+export const createEmployees = async (req, res) => {
+    try {
+        const {
+            firstName, lastName, email, workEmail, phone, position, department,
+            basicSalary, allowances, deductions, joinDate, temporaryPassword,
+            password, systemRole, role, bio, employmentStatus,
+        } = req.body;
+        const accountEmail = (workEmail || email || "").trim().toLowerCase();
+        const employeeEmail = (email || "").trim().toLowerCase();
+        const accountPassword = temporaryPassword || password;
 
-        if(!email || !password || !firstName || !lastName){
-            return res.status(400).json({error: "Missing required fields"});
+        if (!employeeEmail || !accountEmail || !accountPassword || !firstName || !lastName || !phone || !joinDate) {
+            return res.status(400).json({ error: "First name, last name, both emails, phone, join date, and password are required" });
         }
 
-        const hashed = await bcrypt.hash(password,10)
         const user = await User.create({
-            email,
-            password: hashed,
-            role :role ||"EMPLOYEE"
-        })
+            email: accountEmail,
+            password: await bcrypt.hash(accountPassword, 10),
+            role: systemRole || role || "EMPLOYEE",
+        });
         const employee = await Employee.create({
-            userId : user.id,
+            userId: user._id,
             firstName,
             lastName,
-            email,
+            email: employeeEmail,
             phone,
             position,
             department: department || "Engineering",
-            basicSalary:Number(basicSalary) || 0,
+            basicSalary: Number(basicSalary) || 0,
             allowances: Number(allowances) || 0,
             deductions: Number(deductions) || 0,
             joinDate: new Date(joinDate),
+            employmentStatus: employmentStatus || "ACTIVE",
             bio: bio || "",
-
-        })
-        return res.status(201).json({success: true, employee})
-    }catch(error){
-        if(error.code === 11000){
-            return res.status(400).json({error: "Email already exists"})
-        }
-        console.error("create employee error:",error)
-        return res.status(500).json({error: "Failed to create employee"});
+        });
+        const result = await Employee.findById(employee._id).populate("userId", "email role").lean();
+        return res.status(201).json({
+            success: true,
+            employee: { ...result, id: result._id.toString(), user: result.userId },
+        });
+    } catch (error) {
+        if (error.code === 11000) return res.status(400).json({ error: "Email already exists" });
+        console.error("create employee error:", error);
+        return res.status(500).json({ error: "Failed to create employee" });
     }
-}
+};
 
-//Update employee
-//PUT /api/employee/:id
-export const updateEmployee= async (req,res)=>{
-    try{
-        const {id} = req.params;
-        const{ firstName, lastName, email, phone, position, department, basicSalary, allowances, deductions, password, role, bio, employmentStatus} = req.body;
-
+export const updateEmployee = async (req, res) => {
+    try {
+        const { id } = req.params;
         const employee = await Employee.findById(id);
-        if(!employee) return res.status(404).json({error:"employee not found"})
+        if (!employee) return res.status(404).json({ error: "Employee not found" });
 
-        
-        await Employee.findByIdAndUpdate({
-            userId : user.id,
+        const {
+            firstName, lastName, email, workEmail, phone, position, department,
+            basicSalary, allowances, deductions, joinDate, temporaryPassword,
+            password, systemRole, role, bio, employmentStatus,
+        } = req.body;
+        const accountEmail = (workEmail || email || "").trim().toLowerCase();
+        const employeeEmail = (email || accountEmail).trim().toLowerCase();
+
+        Object.assign(employee, {
             firstName,
             lastName,
-            email,
+            email: employeeEmail,
             phone,
             position,
             department: department || "Engineering",
-            basicSalary:Number(basicSalary) || 0,
+            basicSalary: Number(basicSalary) || 0,
             allowances: Number(allowances) || 0,
             deductions: Number(deductions) || 0,
-            joinDate: new Date(joinDate),
-            employementStatus: employmentStatus || "ACTIVE",
+            ...(joinDate ? { joinDate: new Date(joinDate) } : {}),
+            employmentStatus: employmentStatus || "ACTIVE",
             bio: bio || "",
-        })
+        });
+        await employee.save();
 
-        //Update user record
-        const userUpdate = {email}
-        if(role) userUpdate.role = role;
-        if(password)userUpdate.password = await bcrypt.hash(password,10);
-        await User.findByIdAndUpdate(employee.userId, userUpdate)
+        const userUpdate = { email: accountEmail };
+        const accountRole = systemRole || role;
+        const newPassword = temporaryPassword || password;
+        if (accountRole) userUpdate.role = accountRole;
+        if (newPassword) userUpdate.password = await bcrypt.hash(newPassword, 10);
+        await User.findByIdAndUpdate(employee.userId, userUpdate, { runValidators: true });
 
-        return res.json({success: true})
-    }catch(error){
-        if(error.code === 11000){
-            return res.status(400).json({error: "Email already exists"})
-        }
-        return res.status(500).json({error: "Failed to update employee"});
+        return res.json({ success: true });
+    } catch (error) {
+        if (error.code === 11000) return res.status(400).json({ error: "Email already exists" });
+        console.error("update employee error:", error);
+        return res.status(500).json({ error: "Failed to update employee" });
     }
-}
+};
 
-//Delete employee
-//DELETE /api/employee/:id
-export const deleteEmployee= async (req,res)=>{
-    try{
-        const {id} = res.params;
-
-        const employee = await Employee.findById(id)
-        if(!employee) return res.status(404).json({error:"Employee not found"});
+export const deleteEmployee = async (req, res) => {
+    try {
+        const employee = await Employee.findById(req.params.id);
+        if (!employee) return res.status(404).json({ error: "Employee not found" });
 
         employee.isDeleted = true;
-        employee.employmentStatus = "INACTIVE"
-        await employee.save()
-        return res.json({sucess:true});
-    }catch(error){
-        return res.status(500).json({error:"Failed to delete employee"});
+        employee.employmentStatus = "INACTIVE";
+        await employee.save();
+        return res.json({ success: true });
+    } catch (error) {
+        console.error("delete employee error:", error);
+        return res.status(500).json({ error: "Failed to delete employee" });
     }
-}
+};

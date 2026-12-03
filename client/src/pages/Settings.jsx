@@ -1,56 +1,80 @@
-import { useState } from 'react'
-import { LockKeyholeIcon, SaveIcon, UserRoundIcon, XIcon } from 'lucide-react'
-import { dummyEmployeeData, dummyProfileData } from '../assets/assets'
-import { getCurrentUser, saveCurrentUser } from '../auth'
-
-  // const isAdmin = true // instead of currentUser?.role === 'ADMIN'
-
+import { useEffect, useState } from 'react'
+import { SaveIcon, UserRoundIcon } from 'lucide-react'
+import api from '../api/axios'
+import toast from 'react-hot-toast'
+import { useAuth } from '../context/Authcontext.jsx'
+import ChangePassword from '../components/ChangePassword.jsx'
 
 function Settings() {
-  const currentUser = getCurrentUser()
+  const { user: currentUser, updateUser } = useAuth()
   const isAdmin = currentUser?.role === 'ADMIN'
-  const employee = isAdmin ? null : dummyEmployeeData.find((item) =>
-    item.id === currentUser?.employeeId
-      || item._id === currentUser?.employeeId
-      || [item.email, item.user?.email, item.userId?.email]
-        .some((email) => email?.toLowerCase() === currentUser?.email?.trim().toLowerCase()),
-  ) || dummyEmployeeData.find((item) =>
-    item.firstName?.toLowerCase() === currentUser?.firstName?.toLowerCase()
-      && item.lastName?.toLowerCase() === currentUser?.lastName?.toLowerCase(),
-  ) || dummyEmployeeData.find((item) =>
-    (item.id || item._id) === dummyProfileData._id,
-  )
-
-  const [profile, setProfile] = useState({
-    fullName: [currentUser?.firstName, currentUser?.lastName].filter(Boolean).join(' ')
-      || `${dummyProfileData.firstName} ${dummyProfileData.lastName}`,
-    email: currentUser?.email || dummyProfileData.email,
-    position: currentUser?.position || employee?.position || (isAdmin ? 'Administrator' : ''),
-    bio: currentUser?.bio || employee?.bio || '',
-  })
+  const [profile, setProfile] = useState({ fullName: '', email: '', position: '', bio: '' })
+  const [profileLoading, setProfileLoading] = useState(true)
+  const [profileError, setProfileError] = useState('')
+  const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
-  const [showPasswordInfo, setShowPasswordInfo] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    api.get('/profile')
+      .then(({ data }) => {
+        if (!active) return
+        setProfile({
+          fullName: [data.firstName, data.lastName].filter(Boolean).join(' '),
+          email: data.email || '',
+          position: data.position || '',
+          bio: data.bio || '',
+        })
+        updateUser({ firstName: data.firstName, lastName: data.lastName, email: data.email })
+      })
+      .catch((error) => {
+        if (active) setProfileError(error.response?.data?.error || error.message || 'Failed to load profile')
+      })
+      .finally(() => {
+        if (active) setProfileLoading(false)
+      })
+    return () => { active = false }
+  }, [updateUser])
 
   const updateProfileField = (field, value) => {
     setProfile((current) => ({ ...current, [field]: value }))
     setSaved(false)
   }
 
-  const handleSave = (event) => {
+  const handleSave = async (event) => {
     event.preventDefault()
+    setSaved(false)
+    setProfileError('')
     const [firstName, ...lastNameParts] = profile.fullName.trim().split(/\s+/)
-
-    saveCurrentUser({
-      ...(currentUser || {}),
-      role: isAdmin ? 'ADMIN' : 'EMPLOYEE',
-      employeeId: currentUser?.employeeId || employee?.id || employee?._id,
-      firstName,
-      lastName: lastNameParts.join(' '),
-      email: profile.email.trim(),
-      position: profile.position.trim(),
-      bio: profile.bio.trim(),
-    })
-    setSaved(true)
+    setSaving(true)
+    try {
+      const { data } = await api.put('/profile', {
+        firstName,
+        lastName: lastNameParts.join(' '),
+        email: profile.email.trim(),
+        position: profile.position.trim(),
+        bio: profile.bio.trim(),
+      })
+      const updatedProfile = data.profile
+      setProfile((current) => ({
+        ...current,
+        fullName: [updatedProfile.firstName, updatedProfile.lastName].filter(Boolean).join(' '),
+        email: updatedProfile.email,
+        position: updatedProfile.position || '',
+        bio: updatedProfile.bio || '',
+      }))
+      updateUser({
+        firstName: updatedProfile.firstName,
+        lastName: updatedProfile.lastName,
+        email: updatedProfile.email,
+      })
+      setSaved(true)
+      toast.success('Profile updated')
+    } catch (error) {
+      setProfileError(error.response?.data?.error || error.message || 'Failed to save profile')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -67,7 +91,11 @@ function Settings() {
             <UserRoundIcon className="size-4 text-slate-500" />
             <h2 className="font-semibold text-slate-900">Public Profile</h2>
           </div>
-          <form onSubmit={handleSave}>
+          {profileLoading ? (
+            <p className="px-5 py-8 text-sm text-slate-500 sm:px-6">Loading profile...</p>
+          ) : profileError && !profile.fullName ? (
+            <p className="px-5 py-8 text-sm text-rose-600" role="alert">{profileError}</p>
+          ) : <form onSubmit={handleSave}>
             <div className="grid gap-x-5 gap-y-4 px-5 py-5 sm:grid-cols-2 sm:px-6">
               <label className="block text-sm font-medium text-slate-700">
                 Full Name
@@ -117,82 +145,24 @@ function Settings() {
               </label>
             </div>
             <div className="flex flex-col-reverse items-start justify-between gap-3 border-t border-slate-100 bg-slate-50/60 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
-              <p role="status" aria-live="polite" className="text-sm text-emerald-700">
-                {saved ? 'Changes saved.' : ''}
+              <p role={profileError ? 'alert' : 'status'} aria-live="polite" className={`text-sm ${profileError ? 'text-rose-600' : 'text-emerald-700'}`}>
+                {profileError || (saved ? 'Changes saved.' : '')}
               </p>
               <button
                 type="submit"
+                disabled={saving}
                 className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-500/25"
               >
                 <SaveIcon className="size-4" />
-                Save Changes
+                {saving ? 'Saving...' : 'Save Changes'}
               </button>
             </div>
-          </form>
+          </form>}
           </section>
         )}
 
-        <section className="flex max-w-md items-center justify-between gap-4 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-slate-50 text-slate-600">
-              <LockKeyholeIcon className="size-5" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">Password</h2>
-              <p className="mt-0.5 text-xs text-slate-500">Update your account password.</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowPasswordInfo(true)}
-            className="shrink-0 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            Change
-          </button>
-        </section>
+        <ChangePassword />
       </div>
-
-      {showPasswordInfo && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-sm"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowPasswordInfo(false)
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="password-info-title"
-            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl sm:p-6"
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 id="password-info-title" className="font-semibold text-slate-900">Password</h2>
-                <p className="mt-2 text-sm leading-6 text-slate-600">
-                  Password changes aren&apos;t available in this demo because authentication is not connected to a secure password service.
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close password information"
-                onClick={() => setShowPasswordInfo(false)}
-                className="flex size-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
-              >
-                <XIcon className="size-4" />
-              </button>
-            </div>
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowPasswordInfo(false)}
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-              >
-                Close
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
     </div>
   )
 }
